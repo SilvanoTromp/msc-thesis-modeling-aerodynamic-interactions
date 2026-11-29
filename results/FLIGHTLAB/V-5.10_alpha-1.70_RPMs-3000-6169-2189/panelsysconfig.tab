@@ -1,15 +1,15 @@
 #.TAB
-#Filename: /shared/home/nlr/trompsh/tmp/vpm.C5531d-workdir/panelsysconfig.tab
+#Filename: /shared/home/nlr/trompsh/tmp/vpm.HoXyZ7-workdir/panelsysconfig.tab
 #Saved-Group: CONFIG
 #User: trompsh
 #Host: nlr04013u (Linux 4.18.0-553.80.1.el8_10.x86_64 #1 SMP Fri Oct 10 03:51:59 EDT 2025)
-#Date: Sat Nov 21, 2026, 15:28
+#Date: Fri Nov 27, 2026, 07:57
 #Working-Directory: /shared/asd/pool008/trompsh/EVO/WT
 #Scope-Version: 3.11.0
 #Scope-Compiled: 15 Sep 2024 02:50
 #Model-Id: EVO-FL311-WTID3-transition
 #Model-Created: 12 Jun 2019
-#Model-Lastmodified: 21 Nov 2026
+#Model-Lastmodified: 23 Nov 2026
 #Linearization: with genq/bframe/genq/eframe option
 #Airloads: Quasi-unsteady airloads
 #Inflow: Three-state dynamic inflow derived from Peters/He's
@@ -24,7 +24,6 @@
 #Model-Init: Two-Blade Assembly after simple Engine Init
 #Contents:
 #	NDTPSOL1
-#	IFNOLIFT
 #	NPEDGE1
 #	IFROTWAKE1
 #	UNSTDYCPP1
@@ -43,8 +42,6 @@
 #	ISVPSTEP1
 !B NDTPSOL1 1 1
   1.0000000000000000e+00 
-!B IFNOLIFT 1 1
-  0.0000000000000000e+00 
 !B NPEDGE1 1 1
   5.0820000000000000e+03 
 !B IFROTWAKE1 1 1
@@ -70,7 +67,7 @@
 !B PANELTYPE1 1 1
   3.0000000000000000e+00 
 !B IFWAKE1 1 1
-  0.0000000000000000e+00 
+  1.0000000000000000e+00 
 !B PFRAV1 3 1
   0.0000000000000000e+00   0.0000000000000000e+00  -0.0000000000000000e+00
 
