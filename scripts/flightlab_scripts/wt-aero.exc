@@ -127,10 +127,10 @@ world_data_naz = ceil(60 / world_data_rpm / ts);
 
 // Override time stepping when all rotors are inactive
 if world_data_rpm == 1
-	ts             = 0.01; // Fixed time step [s]
-	tinit          = 0.01; // Initialization duration [s]
-	tconv          = 0.49; // Convergence duration [s]
-	tsample        = 0.50; // Sampling duration [s]
+	ts             = 0.1; // Fixed time step [s]
+	tinit          = 0.0; // Initialization duration [s]
+	tconv          = 0.0; // Convergence duration [s]
+	tsample        = 0.1; // Sampling duration [s]
 end
 
 // Number of time steps in each simulation phase
