@@ -98,12 +98,12 @@ X_PLANE_BODY = -50.0
 Y_MIN = -248
 Y_MAX = 698
 
-Z_MIN = -200
+Z_MIN = -500
 Z_MAX = 200
 
 # Uniform YZ-spacing [mm]
-DY = 1
-DZ = 1
+DY = 2
+DZ = 2
 
 # ==============================================================
 # Create coordinates in aircraft frame

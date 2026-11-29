@@ -25,7 +25,7 @@ import numpy as np
 
 LOADS_FILE = Path(
     "S:/EVO/WT/results/final/"
-    "V-5.10_alpha-1.70_RPMs-3000-6169-2189/loads.tab"
+    "V-5.10_alpha--6_RPMs-6700-6169-2189/loads.tab"
 )
 
 # ==============================================================
@@ -349,7 +349,6 @@ for component_index in plot_order:
 
         axis.set_ylabel(ylabel)
         axis.set_xlim(0, t_total)
-        axis.set_ylim(-20,50)
 
         axis.grid(True, alpha=0.3)
         axis.legend(fontsize=8, loc="best")

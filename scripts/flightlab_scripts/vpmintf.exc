@@ -1,0 +1,36 @@
+if exists(world_model_vpmcoupling)
+
+	// VVPM interference parameters
+	pushg(world_model_vpmcoupling_data_interface_vpmintfsys_config)
+		for ia = 1:nvpmintf
+			intfon$ia = world_vpmintfon;
+		end
+		
+		// Disable interference at flowfield points until the sampling phase
+		intfonxyz = 0;
+	popg
+	
+	// VVPM bound vortex interference parameters
+	pushg(world_model_vpmcoupling_data_interface_bvintfsys_config)
+		for ii = 1:nbvintf
+			intfon$ii = world_vpmintfon;
+		end
+		
+		// Disable interference at flowfield points until the sampling phase
+		intfon1 = 0;
+	popg
+	
+end
+
+// Panel interference parameters
+pushg(world_model_panelcoupling_data_interface_panelintfsys_config)
+	for ii = 1:npanelintf
+		intfon$ii = world_vpmintfon;
+	end
+	intfonvpm = 1;
+	
+	// Disable interference at flowfield points until the sampling phase
+	intfonxyz = 0;
+popg
+
+// EOF

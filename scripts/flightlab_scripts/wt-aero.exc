@@ -1,0 +1,830 @@
+//==============================================================//
+// Start computation timer
+//==============================================================//
+
+// Record start time as Unix timestamp [s]
+shell("date +%s > runtime_start.tmp");
+
+//==============================================================//
+// Load selected model
+//==============================================================//
+
+exec("./$MODEL_FILE",1);
+
+//==============================================================//
+// Load operating conditions
+//==============================================================//
+
+exec("./scripts/case-conditions.exc",1);
+
+//==============================================================//
+// Exclude gravity
+//==============================================================//
+
+world_data_gravity = world_data_gravity*0;
+
+//==============================================================//
+// Define atmospheric conditions
+//==============================================================//
+
+world_data_presSI = 101769;   // Ambient pressure [Pa]
+world_data_rhoSI  = 1.201;    // Air density [kg/m^3]
+world_data_tambSI = 293.92;   // Ambient temperature [K]
+world_data_mmuuSI = 0.000018; // Dynamic viscosity [Pa.s]
+
+// Convert to imperial units
+pushg(world_model_environ);
+	atmos_pres = world_data_presSI * world_data_newton2lbf / world_data_meter2ft^2;  // converted to [lbf/ft^2]
+	atmos_rho  = world_data_rhoSI  * world_data_newton2lbf / world_data_meter2ft^4;  // converted to [slug/ft^3]
+	atmos_tamb = world_data_tambSI * 1.8;										     // converted to [°R]
+	atmos_mmuu = world_data_mmuuSI * world_data_newton2lbf / world_data_meter2ft^2;  // converted to [slug/(ft.s)]
+popg // world_model_environ
+
+//==============================================================//
+// Define common force and moment reference point
+//==============================================================//
+
+// Reference point for forces and moments [ft]
+// Located at the wing-root mid-point
+
+world_data_loadrefx = 0.2949 * world_data_meter2ft;
+world_data_loadrefy = 0.3434 * world_data_meter2ft;
+world_data_loadrefz = 0.0108 * world_data_meter2ft;
+
+//==============================================================//
+// Define active rotors
+//==============================================================//
+
+// Active rotor indices:
+//	Rotor 1 = forward hover rotor
+//  Rotor 4 = aft hover rotor
+//  Rotor 5 = pusher propeller
+
+world_data_rotorlist = [1 4 5];
+world_data_nrotoractive = 3;
+
+//==============================================================//
+// Prescribe rotor rotational speeds
+//==============================================================//
+
+// Set maximum rotational speed as nominal speed
+world_data_rpm = max([world_data_caserpm1, world_data_caserpm4, world_data_caserpm5]); // [RPM]
+world_data_rpmnom = world_data_rpm * world_data_rpm2rps;							   // converted to [rad/s]
+
+// Assign nominal rotor angular velocities in rad/s
+world_model_rotor1_rotor_data_omeganom = world_data_caserpm1 * world_data_rpm2rps;
+world_model_rotor4_rotor_data_omeganom = world_data_caserpm4 * world_data_rpm2rps;
+world_model_rotor5_rotor_data_omeganom = world_data_caserpm5 * world_data_rpm2rps;
+
+// Disable induced-velocity contributions from inactive rotors
+for irotor = 1:world_data_nrotoractive
+	ir = world_data_rotorlist(irotor);
+	if world_data_caserpm$ir == 1
+		world_model_rotor$ir_rotor_data_isinducedvelocity = 0;
+	end
+end
+
+//==============================================================//
+// Prescibe flow velocity and angle of attack through the wind [m/s] 
+//==============================================================//
+
+world_results_windx = world_data_casevelocity * cos(world_data_casealpha * world_data_d2r);
+world_results_windy = 0;
+world_results_windz = world_data_casevelocity * sin(world_data_casealpha * world_data_d2r);
+
+// Define wind vector [ft/s]
+world_data_wind(1) = world_results_windx * world_data_meter2ft;
+world_data_wind(2) = world_results_windy * world_data_meter2ft;
+world_data_wind(3) = world_results_windz * world_data_meter2ft;
+
+//==============================================================//
+// Simulation time
+//==============================================================//
+
+// Azimuthal resolution of the fastest rotor [deg/step]
+dpsi = 5.0;
+
+// Time step corresponding to the azimuthal resolution [s]
+ts = 60 * dpsi / (world_data_rpm * 360);
+
+// Simulation durations expressed in revolutions of the fastest rotor
+tinit   = 360 / dpsi * 6  * ts; // Wake initialization: 6 rotor revolutions
+tconv   = 360 / dpsi * 20 * ts; // Load convergence: 20 rotor revolutions
+tsample = 360 / dpsi * 10 * ts; // Load sampling: 10 rotor revolutions
+
+// Allow additional rotor revolutions to ensure load convergence under zero freestream
+if world_data_casevelocity == 0
+	tconv = 360 / dpsi * 30 * ts;
+end
+
+// Limit wake initialization to six time steps at high rotor speeds
+if world_data_rpm > 8000
+	tinit = 6 * ts;
+end
+
+// Number of time steps per revolution of fastest rotor
+world_data_naz = ceil(60 / world_data_rpm / ts);
+
+// Override time stepping when all rotors are inactive
+if world_data_rpm == 1
+	ts             = 0.01; // Fixed time step [s]
+	tinit          = 0.01; // Initialization duration [s]
+	tconv          = 0.49; // Convergence duration [s]
+	tsample        = 0.50; // Sampling duration [s]
+end
+
+// Number of time steps in each simulation phase
+nstepsinit   = ceil(tinit / ts);
+nstepsconv   = ceil(tconv / ts);
+nstepssample = ceil(tsample / ts);
+nstepstot    = nstepsinit + nstepsconv + nstepssample;
+
+// Save ~50 velocity-fields during sampling
+velocityfieldfreq = max(1, floor(nstepssample / 50));
+
+// Store simulation parameters
+world_data_ts                = ts;
+world_data_tinit             = tinit;
+world_data_tconv             = tconv;
+world_data_tsample           = tsample;
+world_data_nstepsinit        = nstepsinit;
+world_data_nstepsconv        = nstepsconv;
+world_data_nstepssample      = nstepssample;
+world_data_nstepstot         = nstepstot;
+world_data_velocityfieldfreq = velocityfieldfreq;
+
+//==============================================================//
+// Create simulation output directory
+//==============================================================//
+
+// Directory naming convention:
+// V-[value]_alpha-[value]_RPMs-[value1]-[value4]-[value5]
+
+// Variables for directory construction
+casevelocity = world_data_casevelocity;
+casealpha    = world_data_casealpha;
+caserpm1     = world_data_caserpm1;
+caserpm4     = world_data_caserpm4;
+caserpm5     = world_data_caserpm5;
+
+// Create main case directory
+shell("mkdir -p $RESULT_DIR/V-"$casevelocity$"_alpha-"$casealpha$"_RPMs-"$caserpm1$"-"$caserpm4$"-"$caserpm5);
+
+// Create velocity field, wake, and rotor loading subdirectory
+if world_data_saveflowfield == 1
+	shell("mkdir -p $RESULT_DIR/V-"$casevelocity$"_alpha-"$casealpha$"_RPMs-"$caserpm1$"-"$caserpm4$"-"$caserpm5$"/velocityfield");
+	shell("mkdir -p $RESULT_DIR/V-"$casevelocity$"_alpha-"$casealpha$"_RPMs-"$caserpm1$"-"$caserpm4$"-"$caserpm5$"/wake");
+	shell("mkdir -p $RESULT_DIR/V-"$casevelocity$"_alpha-"$casealpha$"_RPMs-"$caserpm1$"-"$caserpm4$"-"$caserpm5$"/rotorloading");
+end
+
+// Display active output directory
+shell("echo Results directory: $RESULT_DIR/V-"$casevelocity$"_alpha-"$casealpha$"_RPMs-"$caserpm1$"-"$caserpm4$"-"$caserpm5);
+
+//==============================================================//
+// Prepare VVPM model
+//==============================================================//
+
+if exists(world_model_vpmcoupling)
+
+	disp("Prepare VPM model");
+
+	// Freeze the model
+	exec("freeze",1);
+
+	// Activate VVPM coupling
+	world_data_vpmrun = 1;
+
+	// Setup VVPM coupling
+	exec("vpm/util/vpmcoupling-setup.exc",1);
+	shell("(cp $FL_VPM_BIN/flvpm* $FL_VPM_WORKDIR/)");	 
+	shell("(cd $FL_VPM_WORKDIR; ./flvpm.cuda simmodel.def 1 0 2 >& vpm.log&)");
+
+	// Configure VVPM particle checkpoint frequency
+	world_model_vpmcoupling_freqoutput = world_data_naz;
+	if world_data_saveflowfield == 1
+		world_model_vpmcoupling_data_interface_vpmsys_config_nstepchkpnt = 1;
+	else
+		world_model_vpmcoupling_data_interface_vpmsys_config_nstepchkpnt = world_model_vpmcoupling_freqoutput;
+	end
+				
+	// Configure vortex kernel option
+	world_model_vpmcoupling_data_interface_vpmsys_config_vorkernelopt = 1;
+	
+	// Store flowfield point geometry [m]
+	if world_data_saveflowfield == 1
+		world_results_xpts = world_model_vpmcoupling_vpmcpl_vpmintfxyz_xyzintf(1,:) * world_data_ft2meter;
+		world_results_ypts = world_model_vpmcoupling_vpmcpl_vpmintfxyz_xyzintf(2,:) * world_data_ft2meter;
+		world_results_zpts = world_model_vpmcoupling_vpmcpl_vpmintfxyz_xyzintf(3,:) * world_data_ft2meter;
+	end
+
+end
+
+// Set panel properties
+pushg(world_model_panelcoupling_data_interface_panelsys_config)
+	for ii = 1:npanelcomp
+		paneltype$ii = 3; // Source + doublet panel 
+		isolve$ii    = 1; // Enable panel solution
+		isolalg$ii   = 0; // Solver algorithm
+		unstdycpp$ii = 1; // Enable unsteady Cp calculation
+        ifwake$ii    = 1; // Enable wake		
+	end
+popg // world_model_panelcoupling_data_interface_panelsys_config
+
+//==============================================================//
+// Initialize simulation results and load-history arrays
+//==============================================================//
+
+// Initialize load-result arrays
+// Load-source columns:
+//	1 = rotor 1
+//  2 = rotor 4
+//  3 = rotor 5
+//  4 = wing
+//  5 = auxiliary bodies
+//  6 = fuselage
+//  7 = total aircraft
+
+world_results_fx = zeros(world_data_nstepstot,7);
+world_results_fy = zeros(world_data_nstepstot,7);
+world_results_fz = zeros(world_data_nstepstot,7);
+world_results_mx = zeros(world_data_nstepstot,7);
+world_results_my = zeros(world_data_nstepstot,7);
+world_results_mz = zeros(world_data_nstepstot,7);
+
+// Convert coordinates of load reference point from ft to m
+world_results_loadrefx = world_data_loadrefx * world_data_ft2meter;
+world_results_loadrefy = world_data_loadrefy * world_data_ft2meter;
+world_results_loadrefz = world_data_loadrefz * world_data_ft2meter;
+
+//==============================================================//
+// Main simulation
+//==============================================================//
+
+// Disable VVPM interference during wake initialization
+world_vpmintfon = 0; exec("./scripts/vpmintf.exc",1); 
+
+// Enable steady-state simulation during wake initialization
+world_data_ssmode = 1;
+
+// Retrieve time step counts for initialization, convergence and sampling
+nstepsinit        = world_data_nstepsinit;
+nstepsconv        = world_data_nstepsconv;
+nstepssample      = world_data_nstepssample;
+nstepstot         = world_data_nstepstot;
+velocityfieldfreq = world_data_velocityfieldfreq;
+
+for nn = 1:nstepstot
+	
+	//==========================================================//
+	// Display simulation status
+	//==========================================================//	
+	
+	if nn <= nstepsinit && world_data_rpm != 1
+		disp("Initializing the model wihout VPM wake effect: step "$nn$" out of "$nstepsinit$"...");
+	elseif nn <= nstepsinit + nstepsconv && world_data_rpm != 1
+		nnconv = nn - nstepsinit;
+		disp("Converging wake with VPM wake effect: step "$nnconv$" out of "$nstepsconv$"...");
+	elseif world_data_rpm != 1
+		nnsample = nn - nstepsinit - nstepsconv;
+		disp("Sampling: step "$nnsample$" out of "$nstepssample$"..."); 
+	end
+	
+	//==========================================================//
+	// Enable VVPM interference after wake initialization
+	//==========================================================//
+	
+	if (nn == nstepsinit + 1 && world_data_rpm != 1) || (nn == 1 && world_data_rpm == 1)
+	
+		// Disable steady-state simulation
+		world_data_ssmode = 0;
+	
+		// Disable native rotor shed-vortex effects to avoid double counting
+		for irotor = 1:world_data_nrotoractive
+			ir = world_data_rotorlist(irotor);
+			if world_data_caserpm$ir != 1
+				world_model_rotor$ir_rotor_inflow_rtrvtxsrc_noshedvtx = 1;
+			end
+		end
+		
+		// Enable VPM and panel interference
+		world_vpmintfon = 1; exec("./scripts/vpmintf.exc",1);
+		
+		// Disable vortex stretching for zero freestream velocity
+		if exists(world_model_vpmcoupling)
+			if world_data_casevelocity == 0
+				world_model_vpmcoupling_data_interface_vpmsys_config_gstretchflag = 0;
+			else
+				world_model_vpmcoupling_data_interface_vpmsys_config_gstretchflag = 1;
+			end
+		end
+		
+	end
+	
+	//==========================================================//
+	// Enable flow field sampling after wake convergence
+	//==========================================================//
+	
+	if nn == nstepsinit +  nstepsconv + 1 && world_data_saveflowfield == 1
+		if exists(world_model_vpmcoupling)
+			world_model_vpmcoupling_data_interface_vpmintfsys_config_intfonxyz = 1;
+			world_model_vpmcoupling_data_interface_bvintfsys_config_intfon1    = 1;
+		end
+		world_model_panelcoupling_data_interface_panelintfsys_config_intfonxyz = 1;
+	end
+
+	//==========================================================//
+	// Advance the coupled FLIGHTLAB/VVPM model by one time step
+	//==========================================================//	
+	
+	nrun(1);
+	
+	//==========================================================//
+	// Retrieve case parameters for output file naming
+	//==========================================================//
+	
+	casevelocity = world_data_casevelocity;
+	casealpha    = world_data_casealpha;
+	caserpm1     = world_data_caserpm1;
+	caserpm4     = world_data_caserpm4;
+	caserpm5     = world_data_caserpm5;
+	
+	//==========================================================//
+	// Calculate individual rotor forces and moments and
+	// accumulate their contributions about the common reference point
+	//==========================================================//
+	
+	// Initialize accumulated rotor forces [lbf]
+	fxtotal = 0; 
+	fytotal = 0; 
+	fztotal = 0;
+	
+	// Initialize accumulated rotor moments about common reference point [ft-lbf]
+	mxtotal = 0; 
+	mytotal = 0; 
+	mztotal = 0;
+	
+	for irotor = 1:world_data_nrotoractive
+
+		ir = world_data_rotorlist(irotor);
+		
+		if world_data_caserpm$ir == 1
+		
+			// Set rotor forces to zero if rotor is inactive
+			world_results_fx(nn,irotor) = 0; world_results_fy(nn,irotor) = 0; world_results_fz(nn,irotor) = 0;
+			world_results_mx(nn,irotor) = 0; world_results_my(nn,irotor) = 0; world_results_mz(nn,irotor) = 0;
+			
+		else
+		
+			// Hub orientation [rad]
+			theta = world_model_rotor$ir_rotor_data_eulerhub(2) - world_data_pi;
+
+			// Forces at rotor hub [lbf]
+			rotorfx = cos(theta) * world_model_rotor$ir_rotor_cpg_xaout_hubfx + sin(theta) * world_model_rotor$ir_rotor_cpg_xaout_hubfz;
+			rotorfy = world_model_rotor$ir_rotor_cpg_xaout_hubfy;
+			rotorfz = -sin(theta) * world_model_rotor$ir_rotor_cpg_xaout_hubfx + cos(theta) * world_model_rotor$ir_rotor_cpg_xaout_hubfz;
+				
+			// Convert and store individual rotor forces [N]
+			world_results_fx(nn,irotor) = rotorfx * world_data_lbf2newton;
+			world_results_fy(nn,irotor) = rotorfy * world_data_lbf2newton;
+			world_results_fz(nn,irotor) = rotorfz * world_data_lbf2newton;
+
+			// Moments about rotor hub [ft-lbf]
+			rotormx = cos(theta) * world_model_rotor$ir_rotor_cpg_xaout_hubmx + sin(theta) * world_model_rotor$ir_rotor_cpg_xaout_hubmz;
+			rotormy = world_model_rotor$ir_rotor_cpg_xaout_hubmy;
+			rotormz = -sin(theta) * world_model_rotor$ir_rotor_cpg_xaout_hubmx + cos(theta) * world_model_rotor$ir_rotor_cpg_xaout_hubmz;
+				
+			// Convert and store individual rotor moments [N-m]
+			world_results_mx(nn,irotor) = rotormx * world_data_ftlb2nm;
+			world_results_my(nn,irotor) = rotormy * world_data_ftlb2nm;
+			world_results_mz(nn,irotor) = rotormz * world_data_ftlb2nm;
+
+			// Rotor hub location [ft]
+			rotorx = world_model_rotor$ir_rotor_data_rotorloc(1);
+			rotory = world_model_rotor$ir_rotor_data_rotorloc(2);
+			rotorz = world_model_rotor$ir_rotor_data_rotorloc(3);
+
+			// Moment arm from common reference point to rotor hub [ft]
+			rx = rotorx - world_data_loadrefx;
+			ry = -rotory + world_data_loadrefy;
+			rz = rotorz - world_data_loadrefz;
+
+			// Accumulate rotor forces to aircraft total forces [lbf]
+			fxtotal = fxtotal + rotorfx;
+			fytotal = fytotal + rotorfy;
+			fztotal = fztotal + rotorfz;
+				
+			// Accumulate rotor moments to aircraft total moments [ft-lbf]
+			mxtotal = mxtotal + rotormx + ry*rotorfz - rz*rotorfy;
+			mytotal = mytotal + rotormy + rz*rotorfx - rx*rotorfz;
+			mztotal = mztotal + rotormz + rx*rotorfy - ry*rotorfx;
+		
+		end
+		
+	end
+	
+	//==========================================================//
+	// Calculate, store, and accumulate wing loads
+	//==========================================================//
+
+	// Wing forces in body frame [lbf]
+	wingfx = -world_model_wing_cpg_xaout_wingfx1;
+	wingfy = world_model_wing_cpg_xaout_wingfy1;
+	wingfz = -world_model_wing_cpg_xaout_wingfz1;
+	
+	// Convert and store wing force [N]
+	world_results_fx(nn,4) = wingfx * world_data_lbf2newton;
+	world_results_fy(nn,4) = wingfy * world_data_lbf2newton;
+	world_results_fz(nn,4) = wingfz * world_data_lbf2newton;
+		
+	// Wing moments in body frame [ft-lbf]
+	wingmx = -world_model_wing_cpg_xaout_wingmx1;
+	wingmy = world_model_wing_cpg_xaout_wingmy1;
+	wingmz = -world_model_wing_cpg_xaout_wingmz1;
+	
+	// Convert and store wing moment [N-m]
+	world_results_mx(nn,4) = wingmx * world_data_ftlb2nm;
+	world_results_my(nn,4) = wingmy * world_data_ftlb2nm;
+	world_results_mz(nn,4) = wingmz * world_data_ftlb2nm;
+		
+	// Wing location [ft]
+	wingx = world_model_wing_morewing1_data_winglocx;
+	wingy = world_model_wing_morewing1_data_winglocy;
+	wingz = world_model_wing_morewing1_data_winglocz;
+
+	// Moment arm from common reference point to wing reference [ft]
+	wingrx = wingx - world_data_loadrefx;
+	wingry = -wingy + world_data_loadrefy;
+	wingrz = wingz - world_data_loadrefz;
+
+	// Accumulate wing forces to aircraft total forces [lbf]
+	fxtotal = fxtotal + wingfx;
+	fytotal = fytotal + wingfy;
+	fztotal = fztotal + wingfz;
+
+	// Accumulate wing moments to aircraft total moments [ft-lbf]
+	mxtotal = mxtotal + wingmx + wingry * wingfz - wingrz * wingfy;
+	mytotal = mytotal + wingmy + wingrz * wingfx - wingrx * wingfz;
+	mztotal = mztotal + wingmz + wingrx * wingfy - wingry * wingfx;
+	
+	
+	//==========================================================//
+	// Calculate, store, and accumulate body loads
+	//==========================================================//
+
+	// Initialize combined body forces [lbf]
+	bodyfx = 0;
+	bodyfy = 0;
+	bodyfz = 0;
+
+	// Initialize combined body moments [ft-lbf]
+	bodymx = 0;
+	bodymy = 0;
+	bodymz = 0;
+	
+	// Accumulate forces and moments of auxiliary bodies 1 to 6
+	for iaux = 1:6
+	
+		// Auxiliary-body forces [lbf]
+		auxfx = -world_model_airframe_cpg_xaout_fxauxaero$iaux;
+		auxfy = world_model_airframe_cpg_xaout_fyauxaero$iaux;
+		auxfz = -world_model_airframe_cpg_xaout_fzauxaero$iaux;
+
+		// Auxiliary-body moments [ft-lbf]
+		auxmx = -world_model_airframe_cpg_xaout_mxauxaero$iaux;
+		auxmy = world_model_airframe_cpg_xaout_myauxaero$iaux;
+		auxmz = -world_model_airframe_cpg_xaout_mzauxaero$iaux;
+
+		// Accumulate auxiliary-body forces [lbf]
+		bodyfx = bodyfx + auxfx;
+		bodyfy = bodyfy + auxfy;
+		bodyfz = bodyfz + auxfz;
+
+		// Accumulate auxiliary-body moments [ft-lbf]
+		bodymx = bodymx + auxmx;
+		bodymy = bodymy + auxmy;
+		bodymz = bodymz + auxmz;
+		
+	end
+
+	// Auxiliary body aerodynamic load application point [ft]
+	bodyx = world_model_airframe_auxbody1_auxaeroboom_len(1); 
+	bodyy = world_model_airframe_auxbody1_auxaeroboom_len(2); 
+	bodyz = world_model_airframe_auxbody1_auxaeroboom_len(3); 
+
+	// Convert and store body force [N]
+	world_results_fx(nn,5) = bodyfx * world_data_lbf2newton;
+	world_results_fy(nn,5) = bodyfy * world_data_lbf2newton;
+	world_results_fz(nn,5) = bodyfz * world_data_lbf2newton;
+	
+	// Convert and store body moments [N-m]
+	world_results_mx(nn,5) = bodymx * world_data_ftlb2nm;
+	world_results_my(nn,5) = bodymy * world_data_ftlb2nm;
+	world_results_mz(nn,5) = bodymz * world_data_ftlb2nm;
+	
+	// Moment arm from common reference point to body aerodynamic load application point [ft]
+	bodyrx = bodyx - world_data_loadrefx;
+	bodyry = -bodyy + world_data_loadrefy;
+	bodyrz = bodyz - world_data_loadrefz;
+
+	// Accumulate body forces to aircraft total forces [lbf]
+	fxtotal = fxtotal + bodyfx;
+	fytotal = fytotal + bodyfy;
+	fztotal = fztotal + bodyfz;
+		
+	// Accumulate body moments to aircraft total moments [ft-lbf]
+	mxtotal = mxtotal + bodymx + bodyry * bodyfz - bodyrz * bodyfy;
+	mytotal = mytotal + bodymy + bodyrz * bodyfx - bodyrx * bodyfz;
+	mztotal = mztotal + bodymz + bodyrx * bodyfy - bodyry * bodyfx;
+	
+	//==========================================================//
+	// Calculate, store, and accumulate fuselage loads
+	//==========================================================//
+
+	// Initialize fuselage forces [lbf]
+	fusefx = 0;
+	fusefy = 0;
+	fusefz = 0;
+
+	// Initialize fuselage moments [ft-lbf]
+	fusemx = 0;
+	fusemy = 0;
+	fusemz = 0;		
+
+	// Fuselage forces [lbf]
+	fusefx = -world_model_airframe_cpg_xaout_wffx;
+	fusefy = world_model_airframe_cpg_xaout_wffy;
+	fusefz = -world_model_airframe_cpg_xaout_wffz;
+
+	// Fuselage moments [ft-lbf]
+	fusemx = -world_model_airframe_cpg_xaout_wfmx;
+	fusemy = world_model_airframe_cpg_xaout_wfmy;
+	fusemz = -world_model_airframe_cpg_xaout_wfmz;
+	
+	// Fuselage aerodynamic load application point [ft]
+	fusex = world_model_airframe_fsboom_len(1);
+	fusey = world_model_airframe_fsboom_len(2);
+	fusez = world_model_airframe_fsboom_len(3);
+	
+	// Convert and store fuselage force [N]
+	world_results_fx(nn,6) = fusefx * world_data_lbf2newton;
+	world_results_fy(nn,6) = fusefy * world_data_lbf2newton;
+	world_results_fz(nn,6) = fusefz * world_data_lbf2newton;
+	
+	// Convert and store fuselage moments [N-m]
+	world_results_mx(nn,6) = fusemx * world_data_ftlb2nm;
+	world_results_my(nn,6) = fusemy * world_data_ftlb2nm;
+	world_results_mz(nn,6) = fusemz * world_data_ftlb2nm;
+	
+	// Moment arm from common reference point to fuselage aerodynamic load application point [ft]
+	fuserx = fusex - world_data_loadrefx;
+	fusery = -fusey + world_data_loadrefy;
+	fuserz = fusez - world_data_loadrefz;
+
+	// Accumulate fuselage forces to aircraft total forces [lbf]
+	fxtotal = fxtotal + fusefx;
+	fytotal = fytotal + fusefy;
+	fztotal = fztotal + fusefz;
+		
+	// Accumulate fuselage moments to aircraft total moments [ft-lbf]
+	mxtotal = mxtotal + fusemx + fusery * fusefz - fuserz * fusefy;
+	mytotal = mytotal + fusemy + fuserz * fusefx - fuserx * fusefz;
+	mztotal = mztotal + fusemz + fuserx * fusefy - fusery * fusefx;
+	
+	//==========================================================//
+	// Convert and store total loads
+	//==========================================================//
+	
+	// Convert and store total aircraft forces [N]
+	world_results_fx(nn,7) = fxtotal * world_data_lbf2newton;
+	world_results_fy(nn,7) = fytotal * world_data_lbf2newton;
+	world_results_fz(nn,7) = fztotal * world_data_lbf2newton;
+	
+	// Convert and store total aircraft moments [N-m]
+	world_results_mx(nn,7) = mxtotal * world_data_ftlb2nm;
+	world_results_my(nn,7) = mytotal * world_data_ftlb2nm;
+	world_results_mz(nn,7) = mztotal * world_data_ftlb2nm;
+	
+	//==========================================================//
+	// Save wake after initialization
+	//==========================================================//
+	
+	if world_data_saveflowfield == 1
+		if nn > nstepsinit + nstepsconv
+			if mod(nn - nstepsinit - nstepsconv, velocityfieldfreq) == 0
+	
+				shell("cp $FL_VPM_WORKDIR/vpmcheckpoint.tab $RESULT_DIR/V-"$casevelocity$"_alpha-"$casealpha$"_RPMs-"$caserpm1$"-"$caserpm4$"-"$caserpm5$"/wake/vpmcheckpoint-step-"$nn$".tab");
+				shell("cp $FL_VPM_WORKDIR/panel3doutput1.tab $RESULT_DIR/V-"$casevelocity$"_alpha-"$casealpha$"_RPMs-"$caserpm1$"-"$caserpm4$"-"$caserpm5$"/wake/panel3doutput1-step-"$nn$".tab");
+		
+			end
+		end
+	end
+	
+	//==========================================================//
+	// Sample flowfield velocities after initialization 
+	//==========================================================//	
+	
+	if world_data_saveflowfield == 1
+		if nn > nstepsinit + nstepsconv
+			if mod(nn - nstepsinit - nstepsconv, velocityfieldfreq) == 0
+	
+				// VVPM-induced velocity [ft/s]
+				vintfvvpm = world_model_vpmcoupling_vpmcpl_vpmintfxyz_vintf;
+						
+				// Panel-induced velocity [ft/s]
+				vintfpanel = world_model_panelcoupling_extpanel1_panelintfxyz_vaero;
+						
+				// Convert velocities from ft/s to m/s
+				vintfvvpm  = vintfvvpm * world_data_ft2meter;
+				vintfpanel = vintfpanel * world_data_ft2meter;
+						
+				// Resolve VVPM-induced velocity components [m/s]
+				vintfvvpmx = vintfvvpm(1,:); vintfvvpmy = vintfvvpm(2,:); vintfvvpmz = vintfvvpm(3,:);
+						
+				// Resolve panel-induced velocity components [m/s]
+				vintfpanelx = vintfpanel(1,:); vintfpanely = vintfpanel(2,:); vintfpanelz = vintfpanel(3,:);
+					
+				// Save velocity field
+				savetab("$RESULT_DIR/V-"$casevelocity$"_alpha-"$casealpha$"_RPMs-"$caserpm1$"-"$caserpm4$"-"$caserpm5$"/velocityfield/velocityfield-step-"$nn$".tab", ..
+					world_data_tinit, world_data_tconv, world_data_tsample, world_data_ts, ..
+					world_data_presSI, world_data_rhoSI, world_data_tambSI, world_data_mmuuSI, ..
+					world_data_caserpm1, world_data_caserpm4, world_data_caserpm5, ..
+					world_data_casevelocity, world_data_casealpha, ..
+					world_results_xpts, world_results_ypts, world_results_zpts, ..
+					world_results_windx, world_results_windy, world_results_windz, ..
+					vintfvvpmx, vintfvvpmy, vintfvvpmz, ..
+					vintfpanelx, vintfpanely, vintfpanelz);
+		
+			end
+		end
+	end
+	
+	//==========================================================//
+	// Collect rotor disk loading after initialization
+	//==========================================================//
+
+	if world_data_saveflowfield == 1 && nn > nstepsinit + nstepsconv 
+
+		// Simulation time
+		simtime = nn * ts;
+
+		for irotor = 1:world_data_nrotoractive
+
+			ir = world_data_rotorlist(irotor);
+			
+			// Consider only active rotors
+			if world_data_caserpm$ir != 1
+
+				// Rotor geometry
+				naero   = world_model_rotor$ir_rotor_data_nsega;
+				nblades = world_model_rotor$ir_rotor_data_nblades;
+				radius  = world_model_rotor$ir_rotor_data_rmr; // [ft]
+				
+				// Initialize result arrays
+				world_results_rotorrs   = zeros(nblades,naero);
+				world_results_rotordtds = zeros(nblades,naero);
+				world_results_rotordqds = zeros(nblades,naero);
+
+				// Radial aerodynamic stations (nondimensional)
+				brxaero = world_model_rotor$ir_rotor_data_acp;
+
+				for ib = 1:nblades
+
+					for ia = 1:naero
+						
+						// Local radius converted from [ft] to [m]
+						r = brxaero(ia) * radius * world_data_ft2meter;
+						
+						// Local angle of attack [rad]
+						alpha = world_model_rotor$ir_rotor_blade$ib_airloads_aero$ia_alpha;
+						
+						// Local blade twist [rad]
+						theta = (world_model_rotor$ir_rotor_data_btw(ia, 2) + world_model_rotor$ir_rotor_data_btw(ia + 1, 2)) / 2 ;
+						
+						// Local inflow angle [rad]
+						phi = theta - alpha;
+						
+						// Local chord converted from [ft] to [m]
+						chord = world_model_rotor$ir_rotor_blade$ib_airloads_aero$ia_chord * world_data_ft2meter;
+						
+					    // Velocity magnitude converted from [ft/s] to [m/s]
+						velmag = world_model_rotor$ir_rotor_blade$ib_airloads_aero$ia_v2d * world_data_ft2meter;
+						
+						//  Local dynamic pressure [Pa]
+						q = 0.5 * world_data_rhoSI * velmag^2;
+						
+						// Lift and drag coefficients
+						cl = world_model_rotor$ir_rotor_blade$ib_airloads_aero$ia_cl;
+						cd = world_model_rotor$ir_rotor_blade$ib_airloads_aero$ia_cd;
+						
+						// Normal and tangential force coefficients
+						cn = cl * cos(phi) - cd * sin(phi);
+						ct = cl * sin(phi) + cd * cos(phi);
+						
+						// Thurst per unit span [N/m]
+						dTdS = cn * q * chord;
+						
+						// Torque per unit span [Nm/m]
+						dQdS = ct * q * chord * r;
+						
+						// Store sectional loading
+						world_results_rotorrs(ib, ia)   = r;
+						world_results_rotordtds(ib, ia) = dTdS;
+						world_results_rotordqds(ib, ia) = dQdS; 
+
+					end
+
+				end
+				
+				// Save rotor loading
+				savetab("$RESULT_DIR/V-"$casevelocity$"_alpha-"$casealpha$"_RPMs-"$caserpm1$"-"$caserpm4$"-"$caserpm5$"/rotorloading/rotor"$ir$"-step-"$nn$".tab", ..
+					world_data_tinit, world_data_tconv, world_data_tsample, world_data_ts, ..
+					world_data_presSI, world_data_rhoSI, world_data_tambSI, world_data_mmuuSI, ..
+					world_data_caserpm1, world_data_caserpm4, world_data_caserpm5, ..
+					world_data_casevelocity, world_data_casealpha, ..
+					simtime, world_results_rotorrs, world_results_rotordtds, world_results_rotordqds);
+			
+			end
+		
+		end // rotor loop
+
+	end
+
+end // simulation loop
+
+// Unfreeze the model
+exec("unfreeze",1);
+
+//==============================================================//
+// Save simulation results
+//==============================================================//
+
+// Variables for directory construction
+casevelocity = world_data_casevelocity;
+casealpha    = world_data_casealpha;
+caserpm1     = world_data_caserpm1;
+caserpm4     = world_data_caserpm4;
+caserpm5     = world_data_caserpm5;
+
+// Save complete load history during initialization and sampling
+// Matrix columns:
+//	1 = rotor 1
+//  2 = rotor 4
+//  3 = rotor 5
+//  4 = wing
+//  5 = auxiliary bodies
+//  6 = fuselage
+//  7 = total aircraft
+savetab("$RESULT_DIR/V-"$casevelocity$"_alpha-"$casealpha$"_RPMs-"$caserpm1$"-"$caserpm4$"-"$caserpm5$"/loads.tab", ..
+	world_data_tinit, world_data_tconv, world_data_tsample, world_data_ts, ..
+	world_data_presSI, world_data_rhoSI, world_data_tambSI, world_data_mmuuSI, ..
+	world_data_caserpm1, world_data_caserpm4, world_data_caserpm5, ..
+	world_data_casevelocity, world_data_casealpha, ..
+	world_results_loadrefx, world_results_loadrefy, world_results_loadrefz, ..
+	world_results_fx, world_results_fy, world_results_fz, ..
+	world_results_mx, world_results_my, world_results_mz);
+
+// Save final VVPM wake
+shell("cp $FL_VPM_WORKDIR/vpmcheckpoint.tab $RESULT_DIR/V-"$casevelocity$"_alpha-"$casealpha$"_RPMs-"$caserpm1$"-"$caserpm4$"-"$caserpm5$"/vpmcheckpoint.tab");
+
+// Save final panel configuration, input geometry, and final solution
+shell("cp $FL_VPM_WORKDIR/panelsysconfig.tab $RESULT_DIR/V-"$casevelocity$"_alpha-"$casealpha$"_RPMs-"$caserpm1$"-"$caserpm4$"-"$caserpm5$"/panelsysconfig.tab");
+shell("cp $FL_VPM_WORKDIR/panel3dinput1.tab $RESULT_DIR/V-"$casevelocity$"_alpha-"$casealpha$"_RPMs-"$caserpm1$"-"$caserpm4$"-"$caserpm5$"/panel3dinput1.tab");
+shell("cp $FL_VPM_WORKDIR/panel3doutput1.tab $RESULT_DIR/V-"$casevelocity$"_alpha-"$casealpha$"_RPMs-"$caserpm1$"-"$caserpm4$"-"$caserpm5$"/panel3doutput1.tab");
+
+// Save VPM log
+shell("cp $FL_VPM_WORKDIR/vpm.log $RESULT_DIR/V-"$casevelocity$"_alpha-"$casealpha$"_RPMs-"$caserpm1$"-"$caserpm4$"-"$caserpm5$"/vpm.log");
+
+//==============================================================//
+// Clean up VVPM coupling
+//==============================================================//
+
+if exists(world_model_vpmcoupling)
+	exec("vpm/util/vpmcoupling-terminate.exc",1);
+	shell("sdx -c");
+end
+
+//==============================================================//
+// Indicate that the simulation has finished
+//==============================================================//
+
+disp("Simulation complete");
+
+//==============================================================//
+// Record computation time
+//==============================================================//
+
+// Calculate elapsed wall-clock time [s] and save to file
+shell("expr $(date +%s) - $(cat runtime_start.tmp) > $RESULT_DIR/V-"$casevelocity$"_alpha-"$casealpha$"_RPMs-"$caserpm1$"-"$caserpm4$"-"$caserpm5$"/runtime.txt");
+
+// Remove temporary timestamp file
+shell("rm -f runtime_start.tmp");
+
+parentg;
+
+//==============================================================//
+// Signal simulation completion
+//==============================================================//
+
+shell("touch simulation_complete.flag");
+
+// EOF

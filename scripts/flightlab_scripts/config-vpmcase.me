@@ -1,0 +1,9 @@
+#============================================================
+# This script need to be sourced for each VVPM test run to set up a
+# unique directory under /tmp/ for data sync between VVPM and FLIGHTLAB
+#============================================================
+setenv FL_SYNC `mktemp -d $HOME/tmp/vpm.XXXXXX`
+setenv FL_VPM_WORKDIR "${FL_SYNC}-workdir"
+mkdir $FL_VPM_WORKDIR
+mkdir $FL_VPM_WORKDIR/sdxdata
+setenv FL_SDX_SESSION ${FL_VPM_WORKDIR}/sdxdata
