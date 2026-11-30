@@ -707,10 +707,13 @@ for nn = 1:nstepstot
 						chord = world_model_rotor$ir_rotor_blade$ib_airloads_aero$ia_chord * world_data_ft2meter;
 						
 					    // Velocity magnitude converted from [ft/s] to [m/s]
-						velmag = world_model_rotor$ir_rotor_blade$ib_airloads_aero$ia_v2d * world_data_ft2meter;
+						velmag = world_model_rotor$ir_rotor_blade$ib_airloads_aero$ia_vt * world_data_ft2meter;
+						
+						// Local density converted from [slug/ft^3] to [kg/m^3]
+						rho = world_model_rotor$ir_rotor_blade$ib_airloads_aero$ia_rho * world_data_lbf2newton / world_data_ft2meter^4;
 						
 						//  Local dynamic pressure [Pa]
-						q = 0.5 * world_data_rhoSI * velmag^2;
+						q = 0.5 * rho * velmag^2;
 						
 						// Lift and drag coefficients
 						cl = world_model_rotor$ir_rotor_blade$ib_airloads_aero$ia_cl;
