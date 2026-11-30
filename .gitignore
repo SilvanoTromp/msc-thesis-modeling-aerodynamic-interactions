@@ -8,6 +8,7 @@
 scripts/flightlab_input/simplified airframe.stl
 scripts/flightlab_input/simplified airframe_aligned.stl
 data/bemt_vpmx_input/LpCVTOL_AIAA-model_remesh.stl
+data/bemt_vpmx_input/airframeSections.txt
 
 # Results folder
 results
