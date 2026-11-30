@@ -39,7 +39,7 @@ FIGURE_DPI = 220
 COLORMAP = "RdYlGn_r"
 
 # None uses the maximum error across both numerical methods
-COLOR_MAX = None
+COLOR_MAX = 20
 
 # Display force-vector error values inside the cells
 SHOW_VALUES = True
@@ -357,6 +357,8 @@ def plot_heatmaps(sections, destination, vmax):
         mappable,
         cax=cbar_ax,
     )
+
+    cbar.set_ticks([0, 5, 10, 15, 20])
 
     cbar.set_label(
         r"Force-vector error $\|\mathbf{F}_{num}-\mathbf{F}_{exp}\|_2$ [N]"

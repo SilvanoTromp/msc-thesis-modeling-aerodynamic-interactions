@@ -1,17 +1,19 @@
-
 """
-Plot VPMchi load convergence plots for all simulation cases.
+Plot VPMχ load convergence plots for all simulation cases.
 
 The script:
 1. Searches all simulation folders in results/VPMx.
 2. Reads the loading_history.csv file from each simulation folder.
 3. Extracts total-aircraft force and moment histories.
-4. Uses the simulation time directly from the CSV file.
-5. Calculates mean loads and standard deviations over the last 2000 samples.
-6. Plots Fx, Fy, Fz, Mx, My, and Mz versus simulation time.
-7. Displays sampling-phase mean loads as horizontal lines.
-8. Applies common y-axis limits to forces and moments separately.
-9. Saves convergence plots to results/convergence_plots/VPMx.
+4. Applies the VPMχ load sign conventions used in the load-comparison script.
+5. Uses the simulation time directly from the CSV file.
+6. Calculates mean loads and standard deviations over the last N_LAST samples.
+7. Reads experimental aircraft loads from Loads.xlsx.
+8. Matches experimental and numerical operating conditions.
+9. Plots Fx, Fy, Fz, Mx, My, and Mz versus simulation time.
+10. Displays sampling-phase mean loads and experimental reference values as horizontal lines.
+11. Applies common y-axis limits to forces and moments separately.
+12. Saves convergence plots to plots/convergence_plots/VPMx.
 
 All forces are in N and moments in N m.
 """
@@ -20,6 +22,7 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
+import re
 import pandas as pd
 
 # ==============================================================
@@ -40,6 +43,7 @@ N_LAST = 2000
 # Figure settings
 FIGURE_SIZE = (15, 8)
 FIGURE_DPI = 300
+Y_PADDING = 0.05
 
 # ==============================================================
 # Load definitions
@@ -67,11 +71,134 @@ LOAD_LABELS = [
     r"$M_z$ [N m]",
 ]
 
+
+# ==============================================================
+# Experimental reference settings
+# ==============================================================
+
+EXPERIMENT_FILE = (
+    PROJECT_ROOT / "results" / "experimental" / "Loads.xlsx"
+)
+
+EXPERIMENT_SHEET = 0
+
+LOAD_NAMES = ["FX", "FY", "FZ", "MX", "MY", "MZ"]
+
+EXP_SIGNS = np.array([1, 1, -1, 1, 1, -1])
+
+FLIGHTLAB_SIGNS = np.ones(6)
+
+VPMX_SIGNS = np.array([-1, 1, -1, 1, 1, 1])
+
+MATCH_ATOL_V = 0.11
+MATCH_ATOL_ALPHA = 0.11
+MATCH_ATOL_RPM = 1.1
+
+PATTERN = re.compile(
+    r"^V-(?P<v>-?\d+(?:\.\d+)?)"
+    r"_alpha-(?P<a>-?\d+(?:\.\d+)?)"
+    r"_RPMs-(?P<r1>\d+)-(?P<r4>\d+)-(?P<r5>\d+)$"
+)
+
+
+# ==============================================================
+# Read experimental measurements
+# ==============================================================
+
+def read_experiments():
+    """Read experimental loads and apply sign conventions."""
+
+    data = pd.read_excel(
+        EXPERIMENT_FILE,
+        sheet_name=EXPERIMENT_SHEET,
+        header=None,
+        usecols="C:G,K:P",
+        engine="openpyxl",
+    )
+
+    data.columns = [
+        "v", "r1", "r4", "r5", "alpha"
+    ] + LOAD_NAMES
+
+    for column in data.columns:
+        data[column] = pd.to_numeric(
+            data[column], errors="coerce"
+        )
+
+    data = data.dropna(
+        subset=["v", "r1", "r4", "r5", "alpha"]
+    ).copy()
+
+    data.loc[:, LOAD_NAMES] = (
+        data[LOAD_NAMES].to_numpy(dtype=float)
+        * EXP_SIGNS
+    )
+
+    return data.reset_index(drop=True)
+
+# ==============================================================
+# Match experimental operating conditions
+# ==============================================================
+
+def experimental_reference(case_dir, experiments):
+    """Find experimental loads matching a simulation folder."""
+
+    match = PATTERN.fullmatch(case_dir.name)
+
+    if match is None:
+        print(f"WARNING: Invalid case name: {case_dir.name}")
+        return None
+
+    values = match.groupdict()
+
+    v = float(values["v"])
+    alpha = float(values["a"])
+
+    rpms = (
+        int(values["r1"]),
+        int(values["r4"]),
+        int(values["r5"]),
+    )
+
+    mask = (
+        np.isclose(
+            experiments["v"], v, atol=MATCH_ATOL_V
+        )
+        & np.isclose(
+            experiments["alpha"], alpha,
+            atol=MATCH_ATOL_ALPHA
+        )
+    )
+
+    for column, rpm in zip(("r1", "r4", "r5"), rpms):
+        mask &= np.isclose(
+            experiments[column],
+            rpm,
+            atol=MATCH_ATOL_RPM,
+        )
+
+    matches = experiments.loc[mask]
+
+    if matches.empty:
+        print(
+            f"WARNING: No experimental reference for "
+            f"{case_dir.name}"
+        )
+        return None
+
+    if len(matches) > 1:
+        print(
+            f"WARNING: {len(matches)} experimental matches "
+            f"for {case_dir.name}; averaging."
+        )
+
+    return matches[LOAD_NAMES].mean().to_numpy(dtype=float)
+
 # ==============================================================
 # Process individual simulation
 # ==============================================================
 
-def process_simulation(case_dir):
+def process_simulation(case_dir, experiments):
     """
     Read VPMchi loading history and save total-aircraft convergence plot.
     """
@@ -91,6 +218,12 @@ def process_simulation(case_dir):
         return
 
     print(f"\nProcessing: {case_dir.name}")
+
+    # ----------------------------------------------------------
+    # Find experimental reference loads
+    # ----------------------------------------------------------
+
+    exp_loads = experimental_reference(case_dir, experiments)
 
     # ----------------------------------------------------------
     # Read loading history file
@@ -157,18 +290,30 @@ def process_simulation(case_dir):
     mean_loads = {}
     std_loads = {}
 
-    for variable, name in zip(LOAD_VARIABLES, LOAD_NAMES):
+    for i, (variable, name) in enumerate(
+        zip(LOAD_VARIABLES, LOAD_NAMES)
+    ):
 
-        # Extract load history
-        history = data[variable].to_numpy(dtype=float)
+        # ------------------------------------------------------
+        # Extract load history and apply sign convention
+        # ------------------------------------------------------
+
+        history = (
+            data[variable].to_numpy(dtype=float)
+            * VPMX_SIGNS[i]
+        )
 
         load_histories[name] = history
 
+        # ------------------------------------------------------
         # Calculate sampling-phase statistics
+        # ------------------------------------------------------
+
         sample_history = history[sample_slice]
 
         mean_loads[name] = np.mean(sample_history)
         std_loads[name] = np.std(sample_history)
+
 
     # ----------------------------------------------------------
     # Print mean total-aircraft loads
@@ -247,6 +392,24 @@ def process_simulation(case_dir):
         )
 
         # ------------------------------------------------------
+        # Experimental reference load
+        # ------------------------------------------------------
+
+        if exp_loads is not None:
+
+            exp_value = exp_loads[i]
+
+            if np.isfinite(exp_value):
+
+                axis.axhline(
+                    y=exp_value,
+                    color="tab:blue",
+                    linestyle="-.",
+                    linewidth=1.5,
+                    label=f"Experiment: {exp_value:.1f}",
+                )
+
+        # ------------------------------------------------------
         # Axis formatting
         # ------------------------------------------------------
 
@@ -268,6 +431,13 @@ def process_simulation(case_dir):
         # Determine minimum and maximum across all three plots
         ymin = min(axis.get_ylim()[0] for axis in row_axes)
         ymax = max(axis.get_ylim()[1] for axis in row_axes)
+
+        # Calculate additional padding based on the y-axis range
+        padding = Y_PADDING * (ymax - ymin)
+
+        # Extend lower and upper y-axis limits
+        ymin -= padding
+        ymax += padding
 
         # Apply identical limits to all three plots
         for axis in row_axes:
@@ -292,6 +462,7 @@ def process_simulation(case_dir):
     print(f"Saved: {output_file}")
 
 
+
 # ==============================================================
 # Main execution
 # ==============================================================
@@ -303,7 +474,23 @@ def main():
             f"VPMchi results directory not found: {VPMX_DIR}"
         )
 
-    # Find all simulation folders
+    if not EXPERIMENT_FILE.is_file():
+        raise FileNotFoundError(
+            f"Experimental workbook not found: {EXPERIMENT_FILE}"
+        )
+
+    # ----------------------------------------------------------
+    # Read experimental reference loads
+    # ----------------------------------------------------------
+
+    experiments = read_experiments()
+
+    print(f"Loaded {len(experiments)} experimental rows.")
+
+    # ----------------------------------------------------------
+    # Find simulation folders
+    # ----------------------------------------------------------
+
     case_dirs = sorted(
         folder
         for folder in VPMX_DIR.glob("V-*_alpha-*_RPMs-*")
@@ -312,11 +499,14 @@ def main():
 
     print(f"Found {len(case_dirs)} VPMchi simulation folders.")
 
-    # Process each simulation
+    # ----------------------------------------------------------
+    # Process simulations
+    # ----------------------------------------------------------
+
     for case_dir in case_dirs:
 
         try:
-            process_simulation(case_dir)
+            process_simulation(case_dir, experiments)
 
         except (ValueError, KeyError, OSError) as error:
             print(f"ERROR processing {case_dir.name}: {error}")

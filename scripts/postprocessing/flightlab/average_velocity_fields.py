@@ -31,10 +31,12 @@ FLIGHTLAB_DIR = PROJECT_ROOT / "results" / "FLIGHTLAB"
 
 # Simulation cases to process
 CASE_FOLDERS = [
-    "V-0_alpha-0_RPMs-6000-6000-1",
-    "V-5.10_alpha-6_RPMs-6700-6169-2189",
-    "V-10.30-alpha-6_RPMS-6700-5754-3705",
-    "V-16.50-alpha-6_RPMS-1-1-5500",
+    #"V-0_alpha-0_RPMs-6000-6000-1",
+    #"V-5.10_alpha-6_RPMs-6700-6169-2189",
+    #"V-10.30_alpha-6_RPMS-6700-5754-3705",
+    "V-10.30_alpha-3.30_RPMs-8500-5754-1000",
+    "V-10.30_alpha-3.30_RPMs-8500-8500-3705",
+    #"V-16.50_alpha-6_RPMS-1-1-5500",
 ]
 
 # Output filename

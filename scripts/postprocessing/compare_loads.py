@@ -91,7 +91,7 @@ EXP_SIGNS = np.array([1, 1, -1, 1, 1, -1])
 
 FLIGHTLAB_SIGNS = np.ones(6)
 
-VPMX_SIGNS = np.array([1, 1, -1, 1, 1, -1])
+VPMX_SIGNS = np.array([-1, 1, -1, 1, 1, 1])
 
 # ==============================================================
 # Matching settings
@@ -185,26 +185,32 @@ STYLES = {
         markersize=7,
         markerfacecolor="black",
         markeredgecolor="black",
+        markeredgewidth=1.2,
+        zorder=4,
     ),
     "flightlab": dict(
         label="FLIGHTLAB",
-        color="black",
+        color="#0072B2",
         marker="^",
         linestyle=":",
-        linewidth=1.8,
-        markersize=7,
+        linewidth=2.0,
+        markersize=8,
         markerfacecolor="white",
-        markeredgecolor="black",
+        markeredgecolor="#0072B2",
+        markeredgewidth=1.5,
+        zorder=3,
     ),
     "vpmx": dict(
-        label="VPMχ",
-        color="black",
+        label=r"VPM$\chi$",
+        color="#D55E00",
         marker="o",
         linestyle="--",
-        linewidth=1.8,
+        linewidth=2.0,
         markersize=7,
         markerfacecolor="white",
-        markeredgecolor="black",
+        markeredgecolor="#D55E00",
+        markeredgewidth=1.5,
+        zorder=2,
     ),
 }
 
