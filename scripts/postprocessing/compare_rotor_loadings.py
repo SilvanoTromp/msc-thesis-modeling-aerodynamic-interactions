@@ -41,7 +41,7 @@ CASES = [
 RHO = 1.201
 N_LAST = 2000
 N_BLADES = 2
-N_AZIMUTH = 180
+N_AZIMUTH = 90
 N_RADIAL = 40
 CMAP = 'viridis'
 DPI = 300
@@ -84,8 +84,8 @@ ROTATION_SIGN = {
 # Initial azimuthal position of the first blade [deg]
 AZIMUTH_OFFSET = {
     'LOPNOR_BEMT': {1: 0.0, 4: 0.0, 5: 90.0},
-    'FLIGHTLAB':   {1: -90.0, 4: -90.0, 5: -90.0},
-    'VPMx':        {1: -90.0, 4: -90.0, 5: 0.0},
+    'FLIGHTLAB':   {1: -90.0, 4: -90.0, 5: 0},
+    'VPMx':        {1: -90.0, 4: -90.0, 5: 0},
 }
 
 # Rotor disk viewing conventions
@@ -597,6 +597,64 @@ def get_color_norm(disks):
 # Plot rotor loading comparisons
 # ==============================================================
 
+def add_coordinate_system(ax, rotor):
+    """Indicate the physical coordinate orientation of the rotor disk."""
+
+    arrow_length = 0.10
+
+    if rotor in (1, 4):
+
+        # Hover rotors: top view
+        # Positive x to the right, positive y upward
+        origin = (-0.05, -0.05)
+
+        directions = [
+            (arrow_length, 0.0, r'$x$'),
+            (0.0, arrow_length, r'$y$'),
+        ]
+
+    else:
+
+        # Pusher propeller: pilot view
+        # Positive y to the left, positive z upward
+        origin = (-0.05 + arrow_length, -0.05)
+
+        directions = [
+            (-arrow_length, 0.0, r'$y$'),
+            (0.0, arrow_length, r'$z$'),
+        ]
+
+    for dx, dy, label in directions:
+
+        endpoint = (origin[0] + dx, origin[1] + dy)
+
+        ax.annotate(
+            '',
+            xy=endpoint,
+            xytext=origin,
+            xycoords='axes fraction',
+            textcoords='axes fraction',
+            arrowprops=dict(
+                arrowstyle='->',
+                color='black',
+                linewidth=1.2,
+                shrinkA=0,
+                shrinkB=0,
+            ),
+            annotation_clip=False,
+        )
+
+        ax.text(
+            endpoint[0] + np.sign(dx) * 0.025,
+            endpoint[1] + np.sign(dy) * 0.025,
+            label,
+            transform=ax.transAxes,
+            fontsize=10,
+            ha='center',
+            va='center',
+            clip_on=False,
+        )
+
 def plot_comparison(name, velocity, alpha, rpms, results, norms=None):
 
     active = [rotor for rotor in ROTORS if rpms[rotor] > 0]
@@ -639,6 +697,9 @@ def plot_comparison(name, velocity, alpha, rpms, results, norms=None):
                 ['0°', '90°', '180°', '270°'],
                 fontsize=9,
             )
+
+            # Add physical coordinate orientation
+            add_coordinate_system(ax, rotor)
 
             # --------------------------------------------------
             # Plot sectional thrust loading
